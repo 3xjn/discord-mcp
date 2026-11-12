@@ -1,0 +1,15 @@
+node_modules/
+bridge.json
+mcp-password.txt
+oauth-state.json
+*.log
+uploads/
+attachments/
+runs/
+.env*
+*.backup.*
+*.discord-mcp-backup-*
+plugin-backups/
+vencord/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,15 @@
+{
+  "name": "discord-agent-mcp",
+  "version": "1.0.0",
+  "description": "Discord MCP tools through a local Vencord bridge with in-Discord approvals",
+  "type": "module",
+  "license": "MIT",
+  "bin": { "discord-mcp": "install.mjs" },
+  "engines": { "node": ">=22.18.0" },
+  "scripts": {
+    "test": "node --test mcp/server.test.mjs install.test.mjs runtime.test.mjs defaults.test.mjs userplugins/sendToAgent/format.test.ts",
+    "start": "node mcp/server.mjs"
+  },
+  "files": ["install.mjs", "mcp/server.mjs", "mcp/oauth.mjs", "userplugins/sendToAgent", "README.md", "LICENSE", "plugin.json"],
+  "repository": { "type": "git", "url": "git+https://github.com/3xjn/discord-mcp.git" }
+}

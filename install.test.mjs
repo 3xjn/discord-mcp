@@ -1,0 +1,71 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { mergeCodex } from "./install.mjs";
+
+test("installer preserves configs, is repeatable, copies plugin, and supports dry runs", () => {
+    const dir = mkdtempSync(join(tmpdir(), "discord-install-"));
+    const runtime = join(dir, "runtime with spaces");
+    const configs = join(dir, "config home");
+    const ag = join(configs, ".gemini", "config", "mcp_config.json");
+    const codex = join(configs, ".codex", "config.toml");
+    const cursor = join(configs, ".cursor", "mcp.json");
+    const claude = join(configs, ".claude.json");
+    const run = (...args) => spawnSync(process.execPath, [fileURLToPath(new URL("./install.mjs", import.meta.url)), "--runtime-dir", runtime, "--config-home", configs, ...args], { encoding: "utf8", env: { ...process.env, VENCORD_DIR: "" } });
+    try {
+        mkdirSync(join(configs, ".gemini", "config"), { recursive: true });
+        mkdirSync(join(configs, ".codex"));
+        mkdirSync(join(configs, ".cursor"));
+        writeFileSync(ag, JSON.stringify({ theme: "dark", mcpServers: { other: { command: "existing" } } }));
+        const originalToml = '# keep this comment\nmodel = "example"\n[mcp_servers.other]\ncommand = "other"\n[mcp_servers.other.env]\nTEST = "keep"\n';
+        writeFileSync(codex, originalToml);
+        writeFileSync(claude, JSON.stringify({ projects: { demo: { allowedTools: [] } } }));
+        let result = run("--mcp-only", "--dry-run");
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(existsSync(runtime), false);
+        result = run("--mcp-only");
+        assert.equal(result.status, 0, result.stderr);
+        const entry = JSON.parse(readFileSync(ag)).mcpServers.discord;
+        assert.equal(entry.command, process.execPath);
+        assert.equal(entry.env.DISCORD_MCP_HOME, runtime);
+        assert.equal(JSON.parse(readFileSync(ag)).mcpServers.other.command, "existing");
+        assert.equal(JSON.parse(readFileSync(ag)).theme, "dark");
+        assert.ok(readFileSync(codex, "utf8").startsWith(originalToml));
+        assert.ok(JSON.parse(readFileSync(cursor)).mcpServers.discord);
+        assert.equal(JSON.parse(readFileSync(claude)).mcpServers.discord.type, "stdio");
+        assert.ok(JSON.parse(readFileSync(claude)).projects.demo);
+        assert.ok(existsSync(join(runtime, "mcp", "oauth.mjs")));
+        const installed = spawnSync(entry.command, entry.args, { encoding: "utf8", env: { ...process.env, ...entry.env }, input: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) + "\n" });
+        assert.equal(installed.status, 0, installed.stderr);
+        assert.equal(JSON.parse(installed.stdout).result.tools.length, 6);
+        const saved = [ag, codex, cursor, claude].map(p => readFileSync(p, "utf8"));
+        result = run("--skip-vencord");
+        assert.equal(result.status, 0, result.stderr);
+        assert.deepEqual([ag, codex, cursor, claude].map(p => readFileSync(p, "utf8")), saved);
+        assert.ok(readdirSync(join(configs, ".codex")).some(p => p.includes("backup")));
+        const vencord = join(dir, "vencord");
+        mkdirSync(join(vencord, "src"), { recursive: true });
+        writeFileSync(join(vencord, "package.json"), '{"name":"vencord"}');
+        result = run("--vencord-dir", vencord, "--skip-build", "--clients", "none");
+        assert.equal(result.status, 0, result.stderr);
+        assert.ok(existsSync(join(vencord, "src", "userplugins", "sendToAgent", "native.ts")));
+        result = run("--vencord-dir", vencord, "--skip-build", "--clients", "none");
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(readdirSync(join(runtime, "plugin-backups")).length, 1);
+        writeFileSync(cursor, "invalid JSON");
+        assert.notEqual(run("--mcp-only").status, 0);
+        assert.equal(readFileSync(cursor, "utf8"), "invalid JSON");
+        assert.notEqual(run("--unknown").status, 0);
+        assert.notEqual(run("--mcp-only", "--setup-vencord").status, 0);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("Codex merge preserves quoted, nested, dotted and inline existing definitions", () => {
+    const entry = { command: "node", args: ["/test/server.mjs"], env: { DISCORD_MCP_HOME: "/test" } };
+    for (const text of ['[mcp_servers.discord]\ncommand="keep"', '[mcp_servers."discord".env]\nX="keep"', "[mcp_servers.'discord']\ncommand='keep'", '[mcp_servers]\ndiscord = {command="keep"}', 'mcp_servers.discord.command = "keep"']) assert.equal(mergeCodex(text, entry), text);
+    assert.throws(() => mergeCodex('mcp_servers = {other={command="keep"}}', entry), /inline/);
+});

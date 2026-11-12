@@ -1,0 +1,7 @@
+{
+  "name": "discord-mcp",
+  "displayName": "Discord MCP",
+  "version": "1.0.0",
+  "description": "Read and send Discord messages through a local Vencord bridge with in-Discord approvals.",
+  "suggestedPrompts": ["List my Discord servers", "Read recent messages from a Discord channel I choose"]
+}
