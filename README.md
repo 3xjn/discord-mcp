@@ -2,7 +2,7 @@
 
 Let Antigravity, Codex, Claude Code, Cursor, and ChatGPT read and send Discord messages through your running Discord desktop app, with approval popups inside Discord. No Discord bot token or manually configured secret is needed for local use.
 
-Includes a zero-dependency Node.js MCP server and the Vencord **SendToAgent** userplugin. The plugin also adds a right-click menu for forwarding selected messages to Codex, Claude, or ChatGPT.
+Includes a zero-dependency Node.js MCP server and the Vencord **SendToAgent** userplugin. The plugin also adds a right-click menu for forwarding selected messages to Codex or Claude, or copying them as a prompt.
 
 ## Quick start
 
@@ -79,7 +79,7 @@ Use a Vencord **source checkout**, not its binary installer folder. These steps 
 
 See [Vencord's custom plugin instructions](https://docs.vencord.dev/installing/custom-plugins/). This plugin needs desktop native helpers; it does not work in Discord's browser tab. Rebuild/reinject after updating plugin files. The installer backs up an existing plugin under `~/.discord-mcp/plugin-backups` before copying updates.
 
-Ctrl+click messages to select them (Ctrl+Shift+click selects a range), then right-click → **Send to agent**. Codex opens a draft through its registered `codex://` handler; review and submit it. Claude requires its CLI on PATH, or configure **Claude command** in plugin settings. Its session directory defaults to `~/.claude/projects` and can be changed. ChatGPT copies the forwarded prompt and opens the website for you to paste it. This menu is separate from MCP client support.
+Ctrl+click messages to select them (Ctrl+Shift+click selects a range), then right-click → **Send to agent**. Codex opens a draft through its registered `codex://` handler; review and submit it. Claude requires its CLI on PATH, or configure **Claude command** in plugin settings. Its session directory defaults to `~/.claude/projects` and can be changed. **Copy prompt** copies the formatted prompt to your clipboard for any other client. This menu is separate from MCP client support.
 
 ## Runtime and optional remote access
 

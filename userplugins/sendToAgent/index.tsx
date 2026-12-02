@@ -111,9 +111,8 @@ function sendToThread(thread: AgentThread, message: Message) {
         });
 }
 
-async function sendToChatGpt(message: Message) {
-    await copyWithToast(buildPrompt(takeRecords(message)), "Copied. Paste it into ChatGPT.");
-    VencordNative.native.openExternal("https://chatgpt.com/");
+async function copyPrompt(message: Message) {
+    await copyWithToast(buildPrompt(takeRecords(message)), "Copied prompt to clipboard.");
 }
 
 function threadItem(thread: AgentThread, message: Message, prefix: string, showAgent = false) {
@@ -148,7 +147,7 @@ function buildTargets(message: Message, query: string) {
                     ))}
                 </Menu.MenuItem>
             ))}
-            <Menu.MenuItem id="vc-agent-chatgpt" label="ChatGPT (copy and open)" action={() => sendToChatGpt(message)} />
+            <Menu.MenuItem id="vc-agent-copy" label="Copy prompt" action={() => copyPrompt(message)} />
         </Menu.MenuGroup>
     ];
 }
@@ -235,7 +234,7 @@ const settings = definePluginSettings({
 
 export default definePlugin({
     name: "SendToAgent",
-    description: "Ctrl+click messages to select them, then right-click to send them to a Claude, Codex or ChatGPT thread. Also serves the Discord MCP tools.",
+    description: "Ctrl+click messages to select them, then right-click to send them to a Claude or Codex thread, or copy as a prompt. Also serves the Discord MCP tools.",
     authors: [{ name: "Discord MCP contributors", id: 0n }],
     desktopOnly: true,
     settings,
