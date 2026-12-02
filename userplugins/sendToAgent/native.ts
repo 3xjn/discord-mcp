@@ -3,14 +3,14 @@ import { randomBytes } from "crypto";
 import { shell } from "electron";
 import type { IpcMainInvokeEvent, WebContents } from "electron";
 import { closeSync, mkdirSync, openSync, rmSync, writeFileSync } from "fs";
-import { open, readdir, readFile, writeFile } from "fs/promises";
+import { open, readdir, readFile, stat, writeFile } from "fs/promises";
 import { createServer } from "http";
 import type { IncomingMessage, Server } from "http";
 import type { AddressInfo } from "net";
 import { homedir } from "os";
 import { basename, dirname, isAbsolute, join } from "path";
 
-import { buildPrompt, codexLink, isDiscordCdn, safeFilename } from "./format";
+import { buildPrompt, codexLink, isDiscordCdn, parseAntigravityAnnotation, safeFilename } from "./format";
 import type { AgentKind, AgentThread } from "./format";
 
 const HOME = homedir();
@@ -19,15 +19,17 @@ let ATTACHMENTS = join(ROOT, "attachments");
 let RUNS = join(ROOT, "runs");
 let UPLOADS = process.env.DISCORD_UPLOADS_DIR ?? join(ROOT, "uploads");
 let BRIDGE_FILE = process.env.DISCORD_BRIDGE_FILE ?? join(ROOT, "bridge.json");
+let antigravityBin = "agy";
 let claudeBin = "claude";
 let claudeSessions = join(HOME, ".claude", "projects");
+const ANTIGRAVITY_HOME = process.env.ANTIGRAVITY_HOME ?? join(HOME, ".gemini", "antigravity");
 const CODEX_HOME = process.env.CODEX_HOME ?? join(HOME, ".codex");
 
 function expandHome(value: string) {
     return value === "~" ? HOME : /^~[/\\]/.test(value) ? join(HOME, value.slice(2)) : value;
 }
 
-export function configure(_: unknown, options: { runtimeDirectory: string; claudeCommand: string; claudeSessionsDirectory: string; }) {
+export function configure(_: unknown, options: { runtimeDirectory: string; antigravityCommand?: string; claudeCommand: string; claudeSessionsDirectory: string; }) {
     if (bridge) throw new Error("Restart the plugin to change its runtime directory");
     ROOT = process.env.DISCORD_MCP_HOME || expandHome(options.runtimeDirectory || "~/.discord-mcp");
     if (!isAbsolute(ROOT)) throw new Error("Runtime directory must be an absolute path or start with ~/");
@@ -35,6 +37,7 @@ export function configure(_: unknown, options: { runtimeDirectory: string; claud
     RUNS = join(ROOT, "runs");
     UPLOADS = process.env.DISCORD_UPLOADS_DIR ?? join(ROOT, "uploads");
     BRIDGE_FILE = process.env.DISCORD_BRIDGE_FILE ?? join(ROOT, "bridge.json");
+    antigravityBin = options.antigravityCommand || "agy";
     claudeBin = options.claudeCommand || "claude";
     claudeSessions = expandHome(options.claudeSessionsDirectory || "~/.claude/projects");
 }
@@ -112,12 +115,37 @@ async function codexThreads() {
     return threads;
 }
 
+async function antigravityThreads() {
+    const convEntries = await readdir(join(ANTIGRAVITY_HOME, "conversations")).catch(() => []);
+    const existingIds = new Set(convEntries.map(n => n.replace(/\.(?:db|pb)(?:-(?:wal|shm))?$/, "")));
+    const annDir = join(ANTIGRAVITY_HOME, "annotations");
+    const annFiles = (await readdir(annDir).catch(() => [])).filter(n => /^[0-9a-f-]{36}\.pbtxt$/i.test(n));
+    const threads: AgentThread[] = [];
+    for (const name of annFiles) {
+        const id = name.slice(0, -6);
+        if (existingIds.size && !existingIds.has(id)) continue;
+        const file = join(annDir, name);
+        try {
+            const parsed = parseAntigravityAnnotation(await readFile(file, "utf8"));
+            if (!parsed) continue;
+            const updatedAt = parsed.updatedAt || (await stat(file)).mtimeMs;
+            threads.push({ agent: "antigravity", id, title: parsed.title, project: "No folder", cwd: HOME, updatedAt });
+        } catch (e) {
+            console.warn("[SendToAgent] Skipping unreadable Antigravity annotation", file, e);
+        }
+    }
+    return threads.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_THREADS);
+}
+
 export async function listThreads() {
-    const threads = [...await claudeThreads(), ...await codexThreads()];
+    const agy = await antigravityThreads();
+    const threads = [...agy, ...await claudeThreads(), ...await codexThreads()];
     const newThreads = new Map<string, AgentThread>();
+    if (agy.length)
+        newThreads.set(`antigravity:${HOME}`, { agent: "antigravity", id: null, title: "New thread", project: "No folder", cwd: HOME, updatedAt: Number.MAX_SAFE_INTEGER });
     for (const t of threads) {
         if (t.project === "No folder") continue;
-        for (const agent of ["claude", "codex"] as const)
+        for (const agent of ["antigravity", "claude", "codex"] as const)
             newThreads.set(`${agent}:${t.cwd}`, { ...t, agent, id: null, title: "New thread", updatedAt: Number.MAX_SAFE_INTEGER });
     }
     known = [...newThreads.values(), ...threads];
@@ -224,8 +252,15 @@ function claudeCommand(id: string | null) {
     return { bin: claudeBin, args };
 }
 
+function antigravityCommand(id: string | null, prompt: string, promptPath: string) {
+    const text = prompt.length <= 8000 ? prompt : `Read the forwarded Discord messages in ${promptPath} and follow the instructions at the top of that file.`;
+    const args = ["-p", text, "--mode", "accept-edits", "--add-dir", ATTACHMENTS, "--add-dir", RUNS];
+    if (id) args.push("--conversation", id);
+    return { bin: antigravityBin, args };
+}
+
 function cleanEnv() {
-    return Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("CLAUDE_CODE_") && k !== "CLAUDECODE"));
+    return Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("CLAUDE_CODE_") && k !== "CLAUDECODE" && !k.startsWith("ANTIGRAVITY_")));
 }
 
 export async function send(_: unknown, agent: AgentKind, id: string | null, cwd: string, records: any[]) {
@@ -246,17 +281,17 @@ export async function send(_: unknown, agent: AgentKind, id: string | null, cwd:
         return { code: 0, logPath, openedInApp: true };
     }
 
-    const { bin, args } = claudeCommand(id);
-    const stdin = openSync(promptPath, "r");
+    const { bin, args } = agent === "antigravity" ? antigravityCommand(id, prompt, promptPath) : claudeCommand(id);
+    const stdin = agent === "antigravity" ? null : openSync(promptPath, "r");
     const log = openSync(logPath, "a");
     return new Promise<{ code: number | null; logPath: string; openedInApp: boolean; }>((resolve, reject) => {
         // Detached so an agent keeps working if Discord closes
-        const child = spawn(bin, args, { cwd: target.cwd, env: cleanEnv(), stdio: [stdin, log, log], detached: true, windowsHide: true });
+        const child = spawn(bin, args, { cwd: target.cwd, env: cleanEnv(), stdio: [stdin ?? "ignore", log, log], detached: true, windowsHide: true });
         child.once("error", reject);
         child.once("exit", code => resolve({ code, logPath, openedInApp: false }));
         child.unref();
     }).finally(() => {
-        closeSync(stdin);
+        if (stdin !== null) closeSync(stdin);
         closeSync(log);
     });
 }

@@ -1,4 +1,4 @@
-export type AgentKind = "claude" | "codex";
+export type AgentKind = "antigravity" | "claude" | "codex";
 
 export interface AgentThread {
     agent: AgentKind;
@@ -109,6 +109,17 @@ export function selectionCss(messageIds: Iterable<string>) {
 
 export function safeFilename(messageId: string, filename: string) {
     return `${messageId.replace(/\D/g, "")}-${filename.replace(/[^\w.-]/g, "_")}`;
+}
+
+export function parseAntigravityAnnotation(pbtxt: string) {
+    if (/(?:^|\s)archived\s*:\s*true\b/.test(pbtxt)) return null;
+    const rawTitle = /(?:^|\s)title\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(pbtxt)?.[1];
+    let title = "Untitled";
+    if (rawTitle) {
+        try { title = JSON.parse(`"${rawTitle}"`); } catch { title = rawTitle; }
+    }
+    const seconds = /(?:^|\s)last_user_view_time\s*:\s*\{[^}]*seconds\s*:\s*(\d+)/.exec(pbtxt)?.[1];
+    return { title, updatedAt: seconds ? Number(seconds) * 1000 : 0 };
 }
 
 export function isDiscordCdn(url: string) {

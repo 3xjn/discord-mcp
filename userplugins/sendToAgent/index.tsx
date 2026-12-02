@@ -12,7 +12,7 @@ import { callTool } from "./mcp";
 const Native = VencordNative.pluginHelpers.SendToAgent as PluginNative<typeof import("./native")>;
 const logger = new Logger("SendToAgent");
 
-const AGENT_LABELS: Record<AgentKind, string> = { claude: "Claude", codex: "Codex" };
+const AGENT_LABELS: Record<AgentKind, string> = { antigravity: "Antigravity", claude: "Claude", codex: "Codex" };
 const REFRESH_MS = 60_000;
 const RECENT_COUNT = 5;
 const SEARCH_RESULTS = 15;
@@ -200,6 +200,11 @@ const settings = definePluginSettings({
         description: "Shared MCP runtime directory. Use the same DISCORD_MCP_HOME in your MCP client if you change this. Restart Discord after changing.",
         default: "~/.discord-mcp"
     },
+    antigravityCommand: {
+        type: OptionType.STRING,
+        description: "Antigravity CLI executable on PATH, or its full path (no arguments).",
+        default: "agy"
+    },
     claudeCommand: {
         type: OptionType.STRING,
         description: "Claude CLI executable on PATH, or its full path (no arguments).",
@@ -234,7 +239,7 @@ const settings = definePluginSettings({
 
 export default definePlugin({
     name: "SendToAgent",
-    description: "Ctrl+click messages to select them, then right-click to send them to a Claude or Codex thread, or copy as a prompt. Also serves the Discord MCP tools.",
+    description: "Ctrl+click messages to select them, then right-click to send them to an Antigravity, Claude, or Codex thread, or copy as a prompt. Also serves the Discord MCP tools.",
     authors: [{ name: "Discord MCP contributors", id: 0n }],
     desktopOnly: true,
     settings,
@@ -254,7 +259,7 @@ export default definePlugin({
     },
 
     start() {
-        Native.configure({ runtimeDirectory: settings.store.runtimeDirectory, claudeCommand: settings.store.claudeCommand, claudeSessionsDirectory: settings.store.claudeSessionsDirectory })
+        Native.configure({ runtimeDirectory: settings.store.runtimeDirectory, antigravityCommand: settings.store.antigravityCommand, claudeCommand: settings.store.claudeCommand, claudeSessionsDirectory: settings.store.claudeSessionsDirectory })
             .then(() => Native.startBridge()).catch(e => {
             logger.error("Could not start the MCP bridge", e);
             showToast({ text: "Discord MCP bridge failed to start", variant: "critical" });

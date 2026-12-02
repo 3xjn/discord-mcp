@@ -2,7 +2,7 @@
 // run: node --no-warnings src/userplugins/sendToAgent/format.test.ts
 import assert from "node:assert/strict";
 
-import { buildPrompt, codexLink, addGrant, groupByProject, hasGrant, isChannelAllowed, idsInRange, isDiscordCdn, matchThreads, parseMessageElementId, safeFilename, selectionCss, toRecord } from "./format.ts";
+import { buildPrompt, codexLink, addGrant, groupByProject, hasGrant, isChannelAllowed, idsInRange, isDiscordCdn, matchThreads, parseAntigravityAnnotation, parseMessageElementId, safeFilename, selectionCss, toRecord } from "./format.ts";
 
 assert.equal(isChannelAllowed("testing, bugs", "\u{1FAB2}・testing"), true);
 assert.equal(isChannelAllowed("testing, bugs", "lounge"), false);
@@ -82,5 +82,12 @@ assert.equal(isDiscordCdn("https://cdn.discordapp.com/attachments/1/2/a.png"), t
 assert.equal(isDiscordCdn("https://cdn.discordapp.com.evil.test/a.png"), false);
 assert.equal(isDiscordCdn("http://cdn.discordapp.com/a.png"), false);
 assert.equal(isDiscordCdn("nonsense"), false);
+
+assert.deepEqual(
+    parseAntigravityAnnotation('title:"Fix \\"auth\\" flow"  archived:false  last_user_view_time:{seconds:1796235659  nanos:0}  side_question_titles:{key:"x"  value:"Ignore"}'),
+    { title: 'Fix "auth" flow', updatedAt: 1796235659000 }
+);
+assert.equal(parseAntigravityAnnotation('title:"Old" archived:true'), null);
+assert.deepEqual(parseAntigravityAnnotation('last_user_view_time:{seconds:42}'), { title: "Untitled", updatedAt: 42000 });
 
 console.log("format ok");
