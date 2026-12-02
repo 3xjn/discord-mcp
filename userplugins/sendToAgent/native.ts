@@ -1,4 +1,4 @@
-import { spawn } from "child_process";
+import { execFile, spawn } from "child_process";
 import { randomBytes } from "crypto";
 import { shell } from "electron";
 import type { IpcMainInvokeEvent, WebContents } from "electron";
@@ -9,6 +9,7 @@ import type { IncomingMessage, Server } from "http";
 import type { AddressInfo } from "net";
 import { homedir } from "os";
 import { basename, dirname, isAbsolute, join } from "path";
+import { fileURLToPath } from "url";
 
 import { buildPrompt, codexLink, isDiscordCdn, parseAntigravityAnnotation, safeFilename } from "./format";
 import type { AgentKind, AgentThread } from "./format";
@@ -23,6 +24,7 @@ let antigravityBin = "agy";
 let claudeBin = "claude";
 let claudeSessions = join(HOME, ".claude", "projects");
 const ANTIGRAVITY_HOME = process.env.ANTIGRAVITY_HOME ?? join(HOME, ".gemini", "antigravity");
+const ANTIGRAVITY_PROJECTS_DIR = join(HOME, ".gemini", "config", "projects");
 const CODEX_HOME = process.env.CODEX_HOME ?? join(HOME, ".codex");
 
 function expandHome(value: string) {
@@ -115,38 +117,110 @@ async function codexThreads() {
     return threads;
 }
 
+function uriToPath(uri?: string) {
+    if (!uri) return null;
+    try { return fileURLToPath(uri); } catch { return null; }
+}
+
+async function antigravityProjects() {
+    const map = new Map<string, { id: string; name: string; cwd: string; }>();
+    const files = (await readdir(ANTIGRAVITY_PROJECTS_DIR).catch(() => [])).filter(n => n.endsWith(".json"));
+    for (const name of files) {
+        try {
+            const p = JSON.parse(await readFile(join(ANTIGRAVITY_PROJECTS_DIR, name), "utf8"));
+            if (!p?.id || !p?.name || p.id === "default-cli-project") continue;
+            const folderUri = p.projectResources?.resources?.find((r: any) => r?.gitFolder?.folderUri)?.gitFolder?.folderUri;
+            map.set(p.id, { id: p.id, name: p.name, cwd: uriToPath(folderUri) ?? HOME });
+        } catch { /* ignore unreadable project config */ }
+    }
+    return map;
+}
+
+type AntigravitySummaryRow = {
+    conversation_id: string;
+    title: string;
+    preview: string;
+    last_modified_time: string;
+    workspace_uris: string;
+    project_id: string;
+};
+
+async function readAntigravitySummaries(dbPath: string): Promise<AntigravitySummaryRow[] | null> {
+    const sql = "SELECT conversation_id, title, preview, last_modified_time, workspace_uris, project_id FROM conversation_summaries WHERE parent_conversation_id = '' AND nesting_depth = 0 ORDER BY last_modified_time DESC LIMIT 100";
+    try {
+        const sqlite = await import("node:sqlite");
+        const db = new sqlite.DatabaseSync(dbPath, { readOnly: true });
+        try { return db.prepare(sql).all() as AntigravitySummaryRow[]; } finally { db.close(); }
+    } catch { /* Electron's Node may lack node:sqlite; fall back to system node */ }
+    return new Promise<AntigravitySummaryRow[] | null>(resolve => {
+        const script = `const{DatabaseSync}=require("node:sqlite");const db=new DatabaseSync(process.argv[1],{readOnly:true});try{process.stdout.write(JSON.stringify(db.prepare(${JSON.stringify(sql)}).all()));}finally{db.close();}`;
+        execFile("node", ["--no-warnings", "-e", script, dbPath], { maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (err, stdout) => {
+            if (err || !stdout) return resolve(null);
+            try { resolve(JSON.parse(stdout)); } catch { resolve(null); }
+        });
+    });
+}
+
 async function antigravityThreads() {
-    const convEntries = await readdir(join(ANTIGRAVITY_HOME, "conversations")).catch(() => []);
-    const existingIds = new Set(convEntries.map(n => n.replace(/\.(?:db|pb)(?:-(?:wal|shm))?$/, "")));
+    const projects = await antigravityProjects();
     const annDir = join(ANTIGRAVITY_HOME, "annotations");
+    const annotations = new Map<string, { title: string; updatedAt: number; archived: boolean; }>();
     const annFiles = (await readdir(annDir).catch(() => [])).filter(n => /^[0-9a-f-]{36}\.pbtxt$/i.test(n));
-    const threads: AgentThread[] = [];
     for (const name of annFiles) {
         const id = name.slice(0, -6);
-        if (existingIds.size && !existingIds.has(id)) continue;
-        const file = join(annDir, name);
         try {
-            const parsed = parseAntigravityAnnotation(await readFile(file, "utf8"));
-            if (!parsed) continue;
-            const updatedAt = parsed.updatedAt || (await stat(file)).mtimeMs;
-            threads.push({ agent: "antigravity", id, title: parsed.title, project: "No folder", cwd: HOME, updatedAt });
-        } catch (e) {
-            console.warn("[SendToAgent] Skipping unreadable Antigravity annotation", file, e);
-        }
+            const raw = await readFile(join(annDir, name), "utf8");
+            const parsed = parseAntigravityAnnotation(raw);
+            annotations.set(id, parsed ? { ...parsed, archived: false } : { title: "Untitled", updatedAt: 0, archived: true });
+        } catch { /* ignore unreadable annotation */ }
     }
-    return threads.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_THREADS);
+
+    const rows = await readAntigravitySummaries(join(ANTIGRAVITY_HOME, "conversation_summaries.db"));
+    const threads: AgentThread[] = [];
+    if (rows) {
+        for (const row of rows) {
+            const ann = annotations.get(row.conversation_id);
+            if (ann?.archived) continue;
+            let uris: string[] = [];
+            try { uris = row.workspace_uris ? JSON.parse(row.workspace_uris) : []; } catch { /* ignore */ }
+            const proj = row.project_id ? projects.get(row.project_id) : undefined;
+            const wsCwd = uris.map(uriToPath).find(Boolean) ?? null;
+            const cwd = wsCwd ?? proj?.cwd ?? HOME;
+            const project = proj?.name ?? (wsCwd ? projectName(wsCwd) : "No folder");
+            const title = (ann?.title && ann.title !== "Untitled" ? ann.title : "") || row.title || row.preview?.slice(0, 80) || "Untitled";
+            const parsedTime = Date.parse(row.last_modified_time.replace(" ", "T"));
+            const updatedAt = Number.isFinite(parsedTime) ? parsedTime : (ann?.updatedAt ?? 0);
+            const projectId = proj?.id;
+            threads.push({ agent: "antigravity", id: row.conversation_id, title, project, cwd, updatedAt, ...(projectId ? { projectId } : {}) });
+            if (threads.length >= MAX_THREADS) break;
+        }
+        return { threads, projects };
+    }
+
+    const convEntries = await readdir(join(ANTIGRAVITY_HOME, "conversations")).catch(() => []);
+    const existingIds = new Set(convEntries.map(n => n.replace(/\.(?:db|pb)(?:-(?:wal|shm))?$/, "")));
+    for (const [id, ann] of annotations) {
+        if (ann.archived || (existingIds.size && !existingIds.has(id))) continue;
+        const updatedAt = ann.updatedAt || (await stat(join(annDir, `${id}.pbtxt`)).catch(() => ({ mtimeMs: 0 }))).mtimeMs;
+        threads.push({ agent: "antigravity", id, title: ann.title, project: "No folder", cwd: HOME, updatedAt });
+    }
+    return { threads: threads.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_THREADS), projects };
 }
 
 export async function listThreads() {
-    const agy = await antigravityThreads();
+    const { threads: agy, projects: agyProjects } = await antigravityThreads();
     const threads = [...agy, ...await claudeThreads(), ...await codexThreads()];
     const newThreads = new Map<string, AgentThread>();
-    if (agy.length)
+    if (agy.length || agyProjects.size)
         newThreads.set(`antigravity:${HOME}`, { agent: "antigravity", id: null, title: "New thread", project: "No folder", cwd: HOME, updatedAt: Number.MAX_SAFE_INTEGER });
+    for (const p of agyProjects.values())
+        newThreads.set(`antigravity:project:${p.id}`, { agent: "antigravity", id: null, title: "New thread", project: p.name, cwd: p.cwd, updatedAt: Number.MAX_SAFE_INTEGER, projectId: p.id });
     for (const t of threads) {
         if (t.project === "No folder") continue;
-        for (const agent of ["antigravity", "claude", "codex"] as const)
-            newThreads.set(`${agent}:${t.cwd}`, { ...t, agent, id: null, title: "New thread", updatedAt: Number.MAX_SAFE_INTEGER });
+        for (const agent of ["antigravity", "claude", "codex"] as const) {
+            if (agent === "antigravity" && t.projectId) continue;
+            newThreads.set(`${agent}:${t.cwd}`, { ...t, agent, id: null, title: "New thread", updatedAt: Number.MAX_SAFE_INTEGER, projectId: undefined });
+        }
     }
     known = [...newThreads.values(), ...threads];
     return known;
@@ -252,10 +326,11 @@ function claudeCommand(id: string | null) {
     return { bin: claudeBin, args };
 }
 
-function antigravityCommand(id: string | null, prompt: string, promptPath: string) {
+function antigravityCommand(id: string | null, projectId: string | undefined, prompt: string, promptPath: string) {
     const text = prompt.length <= 8000 ? prompt : `Read the forwarded Discord messages in ${promptPath} and follow the instructions at the top of that file.`;
     const args = ["-p", text, "--mode", "accept-edits", "--add-dir", ATTACHMENTS, "--add-dir", RUNS];
     if (id) args.push("--conversation", id);
+    else if (projectId) args.push("--project", projectId);
     return { bin: antigravityBin, args };
 }
 
@@ -263,8 +338,8 @@ function cleanEnv() {
     return Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("CLAUDE_CODE_") && k !== "CLAUDECODE" && !k.startsWith("ANTIGRAVITY_")));
 }
 
-export async function send(_: unknown, agent: AgentKind, id: string | null, cwd: string, records: any[]) {
-    const target = known.find(t => t.agent === agent && t.id === id && t.cwd === cwd);
+export async function send(_: unknown, agent: AgentKind, id: string | null, cwd: string, records: any[], projectId?: string) {
+    const target = known.find(t => t.agent === agent && t.id === id && t.cwd === cwd && (t.projectId ?? undefined) === (projectId ?? undefined));
     if (!target) throw new Error("That thread is no longer available");
 
     await saveImages(records);
@@ -281,7 +356,7 @@ export async function send(_: unknown, agent: AgentKind, id: string | null, cwd:
         return { code: 0, logPath, openedInApp: true };
     }
 
-    const { bin, args } = agent === "antigravity" ? antigravityCommand(id, prompt, promptPath) : claudeCommand(id);
+    const { bin, args } = agent === "antigravity" ? antigravityCommand(id, target.projectId, prompt, promptPath) : claudeCommand(id);
     const stdin = agent === "antigravity" ? null : openSync(promptPath, "r");
     const log = openSync(logPath, "a");
     return new Promise<{ code: number | null; logPath: string; openedInApp: boolean; }>((resolve, reject) => {

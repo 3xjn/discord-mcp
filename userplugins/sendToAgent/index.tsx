@@ -95,7 +95,7 @@ function sendToThread(thread: AgentThread, message: Message) {
     const label = `${AGENT_LABELS[thread.agent]}: ${thread.title}`;
     showToast({ text: `Sending ${records.length} to ${label}`, variant: "success" });
 
-    Native.send(thread.agent, thread.id, thread.cwd, records)
+    Native.send(thread.agent, thread.id, thread.cwd, records, thread.projectId)
         .then(({ code, logPath, openedInApp }) => {
             refreshThreads();
             if (openedInApp) showToast({ text: `Opened in Codex. Check the draft and press Enter.`, variant: "success" });
@@ -116,7 +116,7 @@ async function copyPrompt(message: Message) {
 }
 
 function threadItem(thread: AgentThread, message: Message, prefix: string, showAgent = false) {
-    const id = `vc-agent-${prefix}-${thread.agent}-${thread.id ?? "new"}-${thread.cwd}`;
+    const id = `vc-agent-${prefix}-${thread.agent}-${thread.id ?? "new"}-${thread.projectId ?? thread.cwd}`;
     return (
         <Menu.MenuItem
             key={id}

@@ -8,6 +8,7 @@ export interface AgentThread {
     project: string;
     cwd: string;
     updatedAt: number;
+    projectId?: string;
 }
 
 export function toRecord(message: any, channel?: any, parent?: any) {
