@@ -16,7 +16,7 @@ Usage: node install.mjs [options]
   --runtime-dir <path>      Default: DISCORD_MCP_HOME or ~/.discord-mcp
   --config-home <path>      Relocate ALL client config paths (for isolated installs/tests)
   --clients <list>          antigravity,codex,claude,cursor or none
-                           Default: Antigravity + Codex, detect Claude/Cursor
+                           Default: auto-detect installed clients
   --dry-run                Print actions without writing or running commands
   --help                   Show this help
 Existing discord client entries are preserved. Edit/remove them yourself to migrate.
@@ -64,7 +64,12 @@ export function install(argv = process.argv.slice(2)) {
     const runtime = resolve(options["--runtime-dir"] ?? process.env.DISCORD_MCP_HOME ?? join(homedir(), ".discord-mcp"));
     const server = join(runtime, "mcp", "server.mjs");
     const entry = { command: process.execPath, args: [server], env: { DISCORD_MCP_HOME: runtime } };
-    const clients = options["--clients"]?.split(",") ?? ["antigravity", "codex", ...(existsSync(join(configHome, ".claude")) || existsSync(join(configHome, ".claude.json")) ? ["claude"] : []), ...(existsSync(join(configHome, ".cursor")) ? ["cursor"] : [])];
+    const clients = options["--clients"]?.split(",") ?? [
+        ...(existsSync(join(configHome, ".gemini")) ? ["antigravity"] : []),
+        ...(existsSync(join(configHome, ".codex")) ? ["codex"] : []),
+        ...(existsSync(join(configHome, ".claude")) || existsSync(join(configHome, ".claude.json")) ? ["claude"] : []),
+        ...(existsSync(join(configHome, ".cursor")) ? ["cursor"] : [])
+    ];
     const paths = {
         antigravity: join(configHome, ".gemini", "config", "mcp_config.json"),
         codex: join(configHome, ".codex", "config.toml"),

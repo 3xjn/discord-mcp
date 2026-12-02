@@ -1,7 +1,7 @@
 // Discord MCP server. Forwards tool calls to the SendToAgent Vencord plugin over its local bridge.
 // run tests: node mcp/server.test.mjs
 import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -11,7 +11,6 @@ import { createOAuth } from "./oauth.mjs";
 
 const ROOT = process.env.DISCORD_MCP_HOME ?? join(homedir(), ".discord-mcp");
 const DEFAULT_BRIDGE = join(ROOT, "bridge.json");
-const LEGACY_BRIDGE = join(homedir(), "Documents", "ChatGPT", "discord-intake", "bridge.json");
 const HTTP_LOG = process.env.DISCORD_MCP_LOG ?? join(ROOT, "mcp", "http.log");
 const UPLOADS = process.env.DISCORD_UPLOADS_DIR ?? join(ROOT, "uploads");
 let uploadUrl;
@@ -90,7 +89,7 @@ const TOOLS = [
 async function callBridge(tool, args) {
     let bridge;
     try {
-        const file = process.env.DISCORD_BRIDGE_FILE ?? (existsSync(DEFAULT_BRIDGE) ? DEFAULT_BRIDGE : LEGACY_BRIDGE);
+        const file = process.env.DISCORD_BRIDGE_FILE ?? DEFAULT_BRIDGE;
         bridge = JSON.parse(readFileSync(file, "utf8"));
     } catch {
         throw new Error("Discord bridge not found. Discord must be open with the SendToAgent plugin enabled.");

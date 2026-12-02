@@ -50,17 +50,16 @@ test("fresh HTTP home generates a password, advertises loopback, and accepts an 
     } finally { child?.kill(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("default runtime bridge wins over read-only legacy fallback; explicit override wins over both", { timeout: 15000 }, async () => {
+test("default runtime bridge works out of the box and explicit override takes precedence", { timeout: 15000 }, async () => {
     const dir = mkdtempSync(join(tmpdir(), "discord-home-"));
     const bridge = createServer((req, res) => { res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify({ result: { credential: req.headers.authorization } })); });
     await new Promise(resolve => bridge.listen(0, "127.0.0.1", resolve));
-    const legacy = join(dir, "Documents", "ChatGPT", "discord-intake", "bridge.json");
     const modern = join(dir, ".discord-mcp", "bridge.json");
     const custom = join(dir, "custom", "bridge.json");
     const putBridge = (file, token) => { mkdirSync(join(file, ".."), { recursive: true }); writeFileSync(file, JSON.stringify({ port: bridge.address().port, token })); };
     let child;
     try {
-        putBridge(legacy, "legacy-fixture"); putBridge(custom, "custom-fixture");
+        putBridge(modern, "default-fixture"); putBridge(custom, "custom-fixture");
         const env = { ...process.env, USERPROFILE: dir, HOME: dir };
         delete env.DISCORD_MCP_HOME; delete env.DISCORD_BRIDGE_FILE;
         const start = () => {
@@ -73,9 +72,7 @@ test("default runtime bridge wins over read-only legacy fallback; explicit overr
             };
         };
         let call = start();
-        assert.equal(await call(), "Bearer legacy-fixture");
-        putBridge(modern, "modern-fixture");
-        assert.equal(await call(), "Bearer modern-fixture");
+        assert.equal(await call(), "Bearer default-fixture");
         child.kill(); await once(child, "exit"); child = undefined;
         env.DISCORD_BRIDGE_FILE = custom;
         call = start();

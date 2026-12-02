@@ -40,7 +40,7 @@ The plugin must still be installed separately. Without flags, the installer dete
 
 ## Connect your AI client
 
-The installer adds `discord` to Antigravity and Codex, and detects Claude Code/Cursor when their config directory or file exists. Choose clients explicitly with `--clients antigravity,codex,claude,cursor` (or `none`).
+The installer auto-detects installed clients (Antigravity, Codex, Claude Code, and Cursor) when their config directory or file exists. Choose clients explicitly with `--clients antigravity,codex,claude,cursor` (or `none`).
 
 | Client | Config file | Entry |
 | --- | --- | --- |
@@ -85,7 +85,7 @@ Ctrl+click messages to select them (Ctrl+Shift+click selects a range), then righ
 
 Both components default to `~/.discord-mcp` (`%USERPROFILE%\.discord-mcp` on Windows). The plugin creates a random local bridge credential at runtime; no credentials ship in this repository. Keep the runtime directory private.
 
-`--runtime-dir <absolute-path>` changes the installer destination and writes `DISCORD_MCP_HOME` into client configs. Also change the plugin's **Runtime directory** setting and restart Discord, or set `DISCORD_MCP_HOME` in Discord's environment. `DISCORD_BRIDGE_FILE` overrides just the bridge file; `DISCORD_UPLOADS_DIR` overrides uploads and must match in both processes. Only bridge reads fall back to `~/Documents/ChatGPT/discord-intake/bridge.json` when the new bridge file is absent. Other runtime files always use the new home.
+`--runtime-dir <absolute-path>` changes the installer destination and writes `DISCORD_MCP_HOME` into client configs. Also change the plugin's **Runtime directory** setting and restart Discord, or set `DISCORD_MCP_HOME` in Discord's environment. `DISCORD_BRIDGE_FILE` overrides just the bridge file; `DISCORD_UPLOADS_DIR` overrides uploads and must match in both processes.
 
 Local stdio needs no OAuth or exposed service. Upload links bind to a randomly selected loopback port for the lifetime of the stdio server. Optional HTTP mode binds to `127.0.0.1:8787`:
 
